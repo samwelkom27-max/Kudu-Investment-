@@ -1,0 +1,823 @@
+import React, { useEffect, useMemo, useState } from "react";
+
+/**
+ * KuduVest – Simple gated multi-page React app (single file)
+ * - Page 1: Sign up / Log in (users must authenticate before entering)
+ * - Page 2: Investment info + Deposit form (with SA bank details)
+ * - LocalStorage-only demo auth (replace with a real backend in production)
+ * - Payment gateway hook provided (see initiatePayment)
+ *
+ * Styling: Tailwind utility classes (no external UI libs required)
+ */
+
+// ---------- Utilities ----------
+const LS_USERS_KEY = "kuduvest_users_v1";
+const LS_SESSION_KEY = "kuduvest_session_v1";
+
+function readUsers() {
+  try {
+    return JSON.parse(localStorage.getItem(LS_USERS_KEY) || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+function writeUsers(users) {
+  localStorage.setItem(LS_USERS_KEY, JSON.stringify(users));
+}
+function startSession(email) {
+  localStorage.setItem(LS_SESSION_KEY, JSON.stringify({ email, ts: Date.now() }));
+}
+function endSession() {
+  localStorage.removeItem(LS_SESSION_KEY);
+}
+function readSession() {
+  try {
+    return JSON.parse(localStorage.getItem(LS_SESSION_KEY) || "null");
+  } catch (e) {
+    return null;
+  }
+}
+
+function Input({ label, required, ...props }) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium text-gray-700">{label}{required && " *"}</span>
+      <input
+        {...props}
+        className={`mt-1 w-full rounded-2xl border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-black ${
+          props.className || ""
+        }`}
+      />
+    </label>
+  );
+}
+
+function Select({ label, required, children, ...props }) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium text-gray-700">{label}{required && " *"}</span>
+      <select
+        {...props}
+        className={`mt-1 w-full rounded-2xl border border-gray-300 p-3 bg-white focus:outline-none focus:ring-2 focus:ring-black ${
+          props.className || ""
+        }`}
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function SectionCard({ title, children, subtitle, right }) {
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold">{title}</h2>
+          {subtitle && <p className="mt-1 text-sm text-gray-500">{subtitle}</p>}
+        </div>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ---------- Page 1: Auth ----------
+function AuthPage({ onAuthenticated }) {
+  const [mode, setMode] = useState("signup"); // signup | login
+  const [form, setForm] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    password: "",
+  });
+  const [error, setError] = useState("");
+
+  function update(k, v) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  function normalizeEmail(email) {
+    return (email || "").trim().toLowerCase();
+  }
+
+  function handleSignup(e) {
+    e.preventDefault();
+    setError("");
+    const users = readUsers();
+    const email = normalizeEmail(form.email);
+    if (!form.firstName || !form.lastName || !email || !form.password) {
+      return setError("Please fill in all required fields.");
+    }
+    if (users.find((u) => u.email === email)) {
+      return setError("An account with this email already exists.");
+    }
+    const user = {
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      email,
+      phone: form.phone.trim(),
+      // ⚠️ For demo only. Do NOT store plain passwords in production.
+      password: form.password,
+      createdAt: Date.now(),
+    };
+    users.push(user);
+    writeUsers(users);
+    startSession(email);
+    onAuthenticated(user);
+  }
+
+  function handleLogin(e) {
+    e.preventDefault();
+    setError("");
+    const users = readUsers();
+    const email = normalizeEmail(form.email);
+    const user = users.find((u) => u.email === email && u.password === form.password);
+    if (!user) return setError("Invalid email or password.");
+    startSession(email);
+    onAuthenticated(user);
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
+      <header className="mx-auto max-w-3xl px-4 py-8">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-black text-white font-bold">KV</div>
+            <div>
+              <h1 className="text-2xl font-bold">KuduVest</h1>
+              <p className="text-sm text-gray-500">Investing, simplified—no fake promises.</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pb-16">
+        <SectionCard
+          title={mode === "signup" ? "Create your account" : "Welcome back"}
+          subtitle={
+            mode === "signup"
+              ? "Sign up to access the platform and start small with confidence."
+              : "Log in to continue to your dashboard."
+          }
+          right={
+            <button
+              onClick={() => setMode(mode === "signup" ? "login" : "signup")}
+              className="rounded-xl border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50"
+            >
+              {mode === "signup" ? "Have an account? Log in" : "New here? Sign up"}
+            </button>
+          }
+        >
+          <form onSubmit={mode === "signup" ? handleSignup : handleLogin} className="grid gap-4">
+            {mode === "signup" && (
+              <div className="grid gap-4 md:grid-cols-2">
+                <Input label="First name" required value={form.firstName} onChange={(e) => update("firstName", e.target.value)} />
+                <Input label="Surname" required value={form.lastName} onChange={(e) => update("lastName", e.target.value)} />
+                <Input label="Phone" type="tel" placeholder="e.g. +27 63 627 6638" value={form.phone} onChange={(e) => update("phone", e.target.value)} />
+              </div>
+            )}
+            <Input label="Email" required type="email" value={form.email} onChange={(e) => update("email", e.target.value)} />
+            <Input label="Password" required type="password" value={form.password} onChange={(e) => update("password", e.target.value)} />
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <button className="mt-2 rounded-2xl bg-black px-5 py-3 font-medium text-white hover:opacity-90">
+              {mode === "signup" ? "Create account" : "Log in"}
+            </button>
+            <p className="text-xs text-gray-500">
+              By continuing, you agree to KuduVest's Terms & Privacy. Never send funds to a personal account.
+            </p>
+          </form>
+        </SectionCard>
+      </main>
+    </div>
+  );
+}
+
+// ---------- Page 2: App (Info + Deposit) ----------
+function InfoList({ items }) {
+  return (
+    <ul className="grid gap-2">
+      {items.map((it, i) => (
+        <li key={i} className="flex items-start gap-3">
+          <div className="mt-1 h-2.5 w-2.5 flex-none rounded-full bg-black" />
+          <p className="text-gray-700">{it}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Dashboard({ onLogout, user }) {
+  const [deposit, setDeposit] = useState({
+    firstName: user?.firstName || "",
+    lastName: user?.lastName || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    bankName: "",
+    accountHolder: `${user?.firstName || ""} ${user?.lastName || ""}`.trim(),
+    accountNumber: "",
+    branchCode: "",
+    accountType: "Savings",
+    amount: "",
+    consent: false,
+  });
+  const [submitMsg, setSubmitMsg] = useState("");
+
+  function update(k, v) {
+    setDeposit((d) => ({ ...d, [k]: v }));
+  }
+
+  function validateSA() {
+    const errors = [];
+    if (!deposit.firstName || !deposit.lastName) errors.push("Name & surname required.");
+    if (!deposit.email) errors.push("Valid email required.");
+    if (!deposit.phone) errors.push("Phone required.");
+    if (!deposit.amount || Number(deposit.amount) <= 0) errors.push("Enter a valid deposit amount.");
+    if (!deposit.bankName) errors.push("Bank name required.");
+    if (!deposit.accountHolder) errors.push("Account holder name required.");
+    if (!/^[0-9]{6,11}$/.test(deposit.accountNumber)) errors.push("Account number must be 6–11 digits.");
+    if (!/^[0-9]{6}$/.test(deposit.branchCode)) errors.push("Branch code must be 6 digits.");
+    if (!deposit.consent) errors.push("Please accept the declarations.");
+    return errors;
+  }
+
+  function saveApplication() {
+    const errors = validateSA();
+    if (errors.length) {
+      setSubmitMsg(errors.join(" \n"));
+      return;
+    }
+    const all = JSON.parse(localStorage.getItem("kuduvest_deposits_v1") || "[]");
+    const rec = { ...deposit, ts: Date.now() };
+    all.push(rec);
+    localStorage.setItem("kuduvest_deposits_v1", JSON.stringify(all));
+    setSubmitMsg("Deposit details saved. Proceed to payment to complete your funding.");
+  }
+
+  // ---- Payment Gateway Hook ----
+  async function initiatePayment() {
+    const errors = validateSA();
+    if (errors.length) {
+      setSubmitMsg(errors.join(" \n"));
+      return;
+    }
+    // TODO: Replace this stub with a real payment initiation.
+    // Examples for South Africa you may integrate:
+    // - PayFast: redirect with signature params to their /eng/process endpoint
+    // - Ozow: create a PaymentRequest and redirect to Ozow secure URL
+    // - Paystack/Flutterwave: initialize transaction then open checkout
+    // - Stripe: create a Checkout Session on your server, then redirect here
+    //
+    // In production, send `deposit` to your backend, create the transaction there,
+    // then redirect to the gateway checkout. Keep this page as the success/cancel return URL.
+
+    alert("Demo: This would redirect to your payment gateway with the entered amount.");
+  }
+
+  const Info = useMemo(
+    () => (
+      <div className="grid gap-6">
+        <SectionCard title="Why KuduVest?" subtitle="Ready to invest but tired of scams and fake promises?">
+          <InfoList
+            items={[
+              "Direct access to licensed investment providers.",
+              "No fake guarantees.",
+              "Withdrawals via official banking rails.",
+              "Transparent risk and fees.",
+              "Human support on WhatsApp or email.",
+              "Fund your account directly with the provider—never to a private number.",
+              "Withdrawals typically take 1–3 business days (product dependent).",
+              "Start small. Learn as you go. Grow with confidence.",
+            ]}
+          />
+        </SectionCard>
+
+        <SectionCard title="Important Terms & Notices">
+          <div className="grid gap-4">
+            <div>
+              <h3 className="font-semibold">Fees</h3>
+              <p className="text-gray-700">
+                KuduVest may be paid by you (service fee) and/or by Providers (referral/share of fee). All fees will be
+                disclosed prior to engagement.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Eligibility & KYC</h3>
+              <p className="text-gray-700">
+                You must meet Provider onboarding requirements (KYC/AML and any jurisdictional restrictions). KuduVest may
+                assist but is not responsible for Provider approval decisions.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Communication</h3>
+              <p className="text-gray-700">
+                Official communications occur via <span className="font-medium">support@kuduvest.africa</span> and the Provider's official
+                channels. KuduVest will never request funds to a personal account or informal wallet.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Data Protection</h3>
+              <p className="text-gray-700">
+                KuduVest processes personal data in line with applicable privacy laws (e.g., POPIA/GDPR). See our Privacy
+                Notice.
+              </p>
+            </div>
+          </div>
+        </SectionCard>
+      </div>
+    ),
+    []
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="sticky top-0 z-10 border-b bg-white/80 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-black text-white font-bold">KV</div>
+            <div>
+              <div className="text-lg font-semibold">KuduVest</div>
+              <div className="text-xs text-gray-500">Invest with confidence</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-sm">
+            <span className="hidden md:inline text-gray-600">{user?.firstName ? `Hi, ${user.firstName}` : user?.email}</span>
+            <button onClick={onLogout} className="rounded-xl border border-gray-300 px-4 py-2 hover:bg-gray-50">
+              Log out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-2">
+        {Info}
+
+        <SectionCard
+          title="Deposit"
+          subtitle="Provide your details and South African bank information for payouts. Names must match the depositor."
+        >
+          <div className="grid gap-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input label="First name" required value={deposit.firstName} onChange={(e) => update("firstName", e.target.value)} />
+              <Input label="Surname" required value={deposit.lastName} onChange={(e) => update("lastName", e.target.value)} />
+              <Input label="Email" required type="email" value={deposit.email} onChange={(e) => update("email", e.target.value)} />
+              <Input label="Phone" required type="tel" placeholder="e.g. +27 63 627 6638" value={deposit.phone} onChange={(e) => update("phone", e.target.value)} />
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input label="Bank name" required placeholder="e.g. FNB, Standard Bank, ABSA, Nedbank, Capitec" value={deposit.bankName} onChange={(e) => update("bankName", e.target.value)} />
+              <Input label="Account holder (must match depositor)" required value={deposit.accountHolder} onChange={(e) => update("accountHolder", e.target.value)} />
+              <Input label="Account number" required placeholder="6–11 digits" value={deposit.accountNumber} onChange={(e) => update("accountNumber", e.target.value)} />
+              <Input label="Branch code" required placeholder="6 digits" value={deposit.branchCode} onChange={(e) => update("branchCode", e.target.value)} />
+              <Select label="Account type" value={deposit.accountType} onChange={(e) => update("accountType", e.target.value)}>
+                <option>Savings</option>
+                <option>Cheque/Current</option>
+                <option>Business</option>
+              </Select>
+              <Input label="Deposit amount (ZAR)" required type="number" min="1" step="0.01" value={deposit.amount} onChange={(e) => update("amount", e.target.value)} />
+            </div>
+
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" className="mt-1" checked={deposit.consent} onChange={(e) => update("consent", e.target.checked)} />
+              <span className="text-gray-700">
+                I confirm the bank details are in my name and consent to KYC/AML checks. I understand that all investments
+                carry risk and that payouts will only be made to a South African bank account matching the depositor's
+                name.
+              </span>
+            </label>
+
+            {submitMsg && <div className="rounded-xl bg-gray-100 p-3 text-sm text-gray-800 whitespace-pre-wrap">{submitMsg}</div>}
+
+            <div className="flex flex-wrap gap-3">
+              <button onClick={saveApplication} className="rounded-2xl border border-gray-300 px-5 py-3 font-medium hover:bg-gray-50">
+                Save details
+              </button>
+              <button onClick={initiatePayment} className="rounded-2xl bg-black px-5 py-3 font-medium text-white hover:opacity-90">
+                Proceed to payment
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-500">
+              Need help? WhatsApp: <span className="font-medium">+27 63 627 6638</span> • Instagram: <span className="font-medium">@david_dlamini3</span>
+            </p>
+          </div>
+        </SectionCard>
+      </main>
+
+      <footer className="mx-auto max-w-6xl px-4 pb-12 text-xs text-gray-500">
+        © {new Date().getFullYear()} KuduVest. All rights reserved.
+      </footer>
+    </div>
+  );
+}
+
+// ---------- App Root ----------
+export default function App() {
+  const [session, setSession] = useState(() => readSession());
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    if (session?.email) {
+      const u = readUsers().find((x) => x.email === session.email);
+      if (u) setUser(u);
+    }
+  }, []);
+
+  function handleAuthed(u) {
+    setSession(readSession());
+    setUser(u);
+  }
+  function logout() {
+    endSession();
+    setSession(null);
+    setUser(null);
+  }
+
+  if (!session) return <AuthPage onAuthenticated={handleAuthed} />;
+  return <Dashboard user={user} onLogout={logout} />;
+}
+      <span className="text-sm font-medium text-gray-700">{label}{required && " *"}</span>
+      <select
+        {...props}
+        className={`mt-1 w-full rounded-2xl border border-gray-300 p-3 bg-white focus:outline-none focus:ring-2 focus:ring-black ${
+          props.className || ""
+        }`}
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function SectionCard({ title, children, subtitle, right }) {
+  return (
+    <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold">{title}</h2>
+          {subtitle && <p className="mt-1 text-sm text-gray-500">{subtitle}</p>}
+        </div>
+        {right}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ---------- Page 1: Auth ----------
+function AuthPage({ onAuthenticated }) {
+  const [mode, setMode] = useState("signup"); // signup | login
+  const [form, setForm] = useState({
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    password: "",
+  });
+  const [error, setError] = useState("");
+
+  function update(k, v) {
+    setForm((f) => ({ ...f, [k]: v }));
+  }
+
+  function normalizeEmail(email) {
+    return (email || "").trim().toLowerCase();
+  }
+
+  function handleSignup(e) {
+    e.preventDefault();
+    setError("");
+    const users = readUsers();
+    const email = normalizeEmail(form.email);
+    if (!form.firstName || !form.lastName || !email || !form.password) {
+      return setError("Please fill in all required fields.");
+    }
+    if (users.find((u) => u.email === email)) {
+      return setError("An account with this email already exists.");
+    }
+    const user = {
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      email,
+      phone: form.phone.trim(),
+      // ⚠️ For demo only. Do NOT store plain passwords in production.
+      password: form.password,
+      createdAt: Date.now(),
+    };
+    users.push(user);
+    writeUsers(users);
+    startSession(email);
+    onAuthenticated(user);
+  }
+
+  function handleLogin(e) {
+    e.preventDefault();
+    setError("");
+    const users = readUsers();
+    const email = normalizeEmail(form.email);
+    const user = users.find((u) => u.email === email && u.password === form.password);
+    if (!user) return setError("Invalid email or password.");
+    startSession(email);
+    onAuthenticated(user);
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
+      <header className="mx-auto max-w-3xl px-4 py-8">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-black text-white font-bold">KV</div>
+            <div>
+              <h1 className="text-2xl font-bold">KuduVest</h1>
+              <p className="text-sm text-gray-500">Investing, simplified—no fake promises.</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pb-16">
+        <SectionCard
+          title={mode === "signup" ? "Create your account" : "Welcome back"}
+          subtitle={
+            mode === "signup"
+              ? "Sign up to access the platform and start small with confidence."
+              : "Log in to continue to your dashboard."
+          }
+          right={
+            <button
+              onClick={() => setMode(mode === "signup" ? "login" : "signup")}
+              className="rounded-xl border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50"
+            >
+              {mode === "signup" ? "Have an account? Log in" : "New here? Sign up"}
+            </button>
+          }
+        >
+          <form onSubmit={mode === "signup" ? handleSignup : handleLogin} className="grid gap-4">
+            {mode === "signup" && (
+              <div className="grid gap-4 md:grid-cols-2">
+                <Input label="First name" required value={form.firstName} onChange={(e) => update("firstName", e.target.value)} />
+                <Input label="Surname" required value={form.lastName} onChange={(e) => update("lastName", e.target.value)} />
+                <Input label="Phone" type="tel" placeholder="e.g. +27 63 627 6638" value={form.phone} onChange={(e) => update("phone", e.target.value)} />
+              </div>
+            )}
+            <Input label="Email" required type="email" value={form.email} onChange={(e) => update("email", e.target.value)} />
+            <Input label="Password" required type="password" value={form.password} onChange={(e) => update("password", e.target.value)} />
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <button className="mt-2 rounded-2xl bg-black px-5 py-3 font-medium text-white hover:opacity-90">
+              {mode === "signup" ? "Create account" : "Log in"}
+            </button>
+            <p className="text-xs text-gray-500">
+              By continuing, you agree to KuduVest's Terms & Privacy. Never send funds to a personal account.
+            </p>
+          </form>
+        </SectionCard>
+      </main>
+    </div>
+  );
+}
+
+// ---------- Page 2: App (Info + Deposit) ----------
+function InfoList({ items }) {
+  return (
+    <ul className="grid gap-2">
+      {items.map((it, i) => (
+        <li key={i} className="flex items-start gap-3">
+          <div className="mt-1 h-2.5 w-2.5 flex-none rounded-full bg-black" />
+          <p className="text-gray-700">{it}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Dashboard({ onLogout, user }) {
+  const [deposit, setDeposit] = useState({
+    firstName: user?.firstName || "",
+    lastName: user?.lastName || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    bankName: "",
+    accountHolder: `${user?.firstName || ""} ${user?.lastName || ""}`.trim(),
+    accountNumber: "",
+    branchCode: "",
+    accountType: "Savings",
+    amount: "",
+    consent: false,
+  });
+  const [submitMsg, setSubmitMsg] = useState("");
+
+  function update(k, v) {
+    setDeposit((d) => ({ ...d, [k]: v }));
+  }
+
+  function validateSA() {
+    const errors = [];
+    if (!deposit.firstName || !deposit.lastName) errors.push("Name & surname required.");
+    if (!deposit.email) errors.push("Valid email required.");
+    if (!deposit.phone) errors.push("Phone required.");
+    if (!deposit.amount || Number(deposit.amount) <= 0) errors.push("Enter a valid deposit amount.");
+    if (!deposit.bankName) errors.push("Bank name required.");
+    if (!deposit.accountHolder) errors.push("Account holder name required.");
+    if (!/^[0-9]{6,11}$/.test(deposit.accountNumber)) errors.push("Account number must be 6–11 digits.");
+    if (!/^[0-9]{6}$/.test(deposit.branchCode)) errors.push("Branch code must be 6 digits.");
+    if (!deposit.consent) errors.push("Please accept the declarations.");
+    return errors;
+  }
+
+  function saveApplication() {
+    const errors = validateSA();
+    if (errors.length) {
+      setSubmitMsg(errors.join(" \n"));
+      return;
+    }
+    const all = JSON.parse(localStorage.getItem("kuduvest_deposits_v1") || "[]");
+    const rec = { ...deposit, ts: Date.now() };
+    all.push(rec);
+    localStorage.setItem("kuduvest_deposits_v1", JSON.stringify(all));
+    setSubmitMsg("Deposit details saved. Proceed to payment to complete your funding.");
+  }
+
+  // ---- Payment Gateway Hook ----
+  async function initiatePayment() {
+    const errors = validateSA();
+    if (errors.length) {
+      setSubmitMsg(errors.join(" \n"));
+      return;
+    }
+    // TODO: Replace this stub with a real payment initiation.
+    // Examples for South Africa you may integrate:
+    // - PayFast: redirect with signature params to their /eng/process endpoint
+    // - Ozow: create a PaymentRequest and redirect to Ozow secure URL
+    // - Paystack/Flutterwave: initialize transaction then open checkout
+    // - Stripe: create a Checkout Session on your server, then redirect here
+    //
+    // In production, send `deposit` to your backend, create the transaction there,
+    // then redirect to the gateway checkout. Keep this page as the success/cancel return URL.
+
+    alert("Demo: This would redirect to your payment gateway with the entered amount.");
+  }
+
+  const Info = useMemo(
+    () => (
+      <div className="grid gap-6">
+        <SectionCard title="Why KuduVest?" subtitle="Ready to invest but tired of scams and fake promises?">
+          <InfoList
+            items={[
+              "Direct access to licensed investment providers.",
+              "No fake guarantees.",
+              "Withdrawals via official banking rails.",
+              "Transparent risk and fees.",
+              "Human support on WhatsApp or email.",
+              "Fund your account directly with the provider—never to a private number.",
+              "Withdrawals typically take 1–3 business days (product dependent).",
+              "Start small. Learn as you go. Grow with confidence.",
+            ]}
+          />
+        </SectionCard>
+
+        <SectionCard title="Important Terms & Notices">
+          <div className="grid gap-4">
+            <div>
+              <h3 className="font-semibold">Fees</h3>
+              <p className="text-gray-700">
+                KuduVest may be paid by you (service fee) and/or by Providers (referral/share of fee). All fees will be
+                disclosed prior to engagement.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Eligibility & KYC</h3>
+              <p className="text-gray-700">
+                You must meet Provider onboarding requirements (KYC/AML and any jurisdictional restrictions). KuduVest may
+                assist but is not responsible for Provider approval decisions.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Communication</h3>
+              <p className="text-gray-700">
+                Official communications occur via <span className="font-medium">support@kuduvest.africa</span> and the Provider's official
+                channels. KuduVest will never request funds to a personal account or informal wallet.
+              </p>
+            </div>
+            <div>
+              <h3 className="font-semibold">Data Protection</h3>
+              <p className="text-gray-700">
+                KuduVest processes personal data in line with applicable privacy laws (e.g., POPIA/GDPR). See our Privacy
+                Notice.
+              </p>
+            </div>
+          </div>
+        </SectionCard>
+      </div>
+    ),
+    []
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="sticky top-0 z-10 border-b bg-white/80 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-black text-white font-bold">KV</div>
+            <div>
+              <div className="text-lg font-semibold">KuduVest</div>
+              <div className="text-xs text-gray-500">Invest with confidence</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-sm">
+            <span className="hidden md:inline text-gray-600">{user?.firstName ? `Hi, ${user.firstName}` : user?.email}</span>
+            <button onClick={onLogout} className="rounded-xl border border-gray-300 px-4 py-2 hover:bg-gray-50">
+              Log out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-2">
+        {Info}
+
+        <SectionCard
+          title="Deposit"
+          subtitle="Provide your details and South African bank information for payouts. Names must match the depositor."
+        >
+          <div className="grid gap-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input label="First name" required value={deposit.firstName} onChange={(e) => update("firstName", e.target.value)} />
+              <Input label="Surname" required value={deposit.lastName} onChange={(e) => update("lastName", e.target.value)} />
+              <Input label="Email" required type="email" value={deposit.email} onChange={(e) => update("email", e.target.value)} />
+              <Input label="Phone" required type="tel" placeholder="e.g. +27 63 627 6638" value={deposit.phone} onChange={(e) => update("phone", e.target.value)} />
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <Input label="Bank name" required placeholder="e.g. FNB, Standard Bank, ABSA, Nedbank, Capitec" value={deposit.bankName} onChange={(e) => update("bankName", e.target.value)} />
+              <Input label="Account holder (must match depositor)" required value={deposit.accountHolder} onChange={(e) => update("accountHolder", e.target.value)} />
+              <Input label="Account number" required placeholder="6–11 digits" value={deposit.accountNumber} onChange={(e) => update("accountNumber", e.target.value)} />
+              <Input label="Branch code" required placeholder="6 digits" value={deposit.branchCode} onChange={(e) => update("branchCode", e.target.value)} />
+              <Select label="Account type" value={deposit.accountType} onChange={(e) => update("accountType", e.target.value)}>
+                <option>Savings</option>
+                <option>Cheque/Current</option>
+                <option>Business</option>
+              </Select>
+              <Input label="Deposit amount (ZAR)" required type="number" min="1" step="0.01" value={deposit.amount} onChange={(e) => update("amount", e.target.value)} />
+            </div>
+
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" className="mt-1" checked={deposit.consent} onChange={(e) => update("consent", e.target.checked)} />
+              <span className="text-gray-700">
+                I confirm the bank details are in my name and consent to KYC/AML checks. I understand that all investments
+                carry risk and that payouts will only be made to a South African bank account matching the depositor's
+                name.
+              </span>
+            </label>
+
+            {submitMsg && <div className="rounded-xl bg-gray-100 p-3 text-sm text-gray-800 whitespace-pre-wrap">{submitMsg}</div>}
+
+            <div className="flex flex-wrap gap-3">
+              <button onClick={saveApplication} className="rounded-2xl border border-gray-300 px-5 py-3 font-medium hover:bg-gray-50">
+                Save details
+              </button>
+              <button onClick={initiatePayment} className="rounded-2xl bg-black px-5 py-3 font-medium text-white hover:opacity-90">
+                Proceed to payment
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-500">
+              Need help? WhatsApp: <span className="font-medium">+27 63 627 6638</span> • Instagram: <span className="font-medium">@david_dlamini3</span>
+            </p>
+          </div>
+        </SectionCard>
+      </main>
+
+      <footer className="mx-auto max-w-6xl px-4 pb-12 text-xs text-gray-500">
+        © {new Date().getFullYear()} KuduVest. All rights reserved.
+      </footer>
+    </div>
+  );
+}
+
+// ---------- App Root ----------
+export default function App() {
+  const [session, setSession] = useState(() => readSession());
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    if (session?.email) {
+      const u = readUsers().find((x) => x.email === session.email);
+      if (u) setUser(u);
+    }
+  }, []);
+
+  function handleAuthed(u) {
+    setSession(readSession());
+    setUser(u);
+  }
+  function logout() {
+    endSession();
+    setSession(null);
+    setUser(null);
+  }
+
+  if (!session) return <AuthPage onAuthenticated={handleAuthed} />;
+  return <Dashboard user={user} onLogout={logout} />;
+}
